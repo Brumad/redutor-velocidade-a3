@@ -2,6 +2,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<script type="importmap">{"imports":{"three":"./lib/three.module.js"}}</script>
 <style>
 /* Layout: prancha técnica — menu lateral com as peças, painel com folha do desenho, medidas e seletor de vistas da montagem */
 :root{--bg:#f2f5f9;--panel:#ffffff;--ink:#12233a;--mute:#5a6b82;--line:#cdd7e4;--accent:#1f7fd1;--dim:#c2700a;--grid:rgba(31,127,209,.07);--shade:#e6edf6;--onaccent:#ffffff;
@@ -71,6 +72,16 @@ td{padding:9px 14px;border-top:1px solid var(--line);vertical-align:top}
 td button{background:none;border:0;padding:0;font:700 20px/1.1 var(--f-d);color:var(--accent);text-align:left;text-decoration:underline;text-underline-offset:3px}
 td.m{font:400 12px/1.6 var(--f-m)}
 tr:nth-child(even) td{background:var(--shade)}
+.dual{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+.dual .sheet img{cursor:zoom-in}
+.v3{margin:0;background:#262f3e;border:1px solid var(--ink);position:relative;aspect-ratio:1414/1000;min-height:260px;overflow:hidden;touch-action:none}
+.v3 canvas{display:block;width:100%;height:100%}
+.v3 figcaption{position:absolute;right:8px;top:8px;font:500 11px var(--f-m);background:var(--ink);color:var(--bg);padding:3px 8px;letter-spacing:.08em;text-transform:uppercase;z-index:2}
+.v3 .msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#c9d6e8;font:500 13px var(--f-m);text-align:center;padding:16px}
+.v3 .tb{position:absolute;left:8px;bottom:8px;display:flex;gap:6px;z-index:2}
+.v3 .tb button{background:rgba(20,35,57,.88);color:#e8eef7;border:1px solid #4aa8ff;padding:4px 10px;font:500 11px var(--f-m);letter-spacing:.05em;text-transform:uppercase}
+.v3 .tb button:hover{background:#4aa8ff;color:#0e1a2b}
+@media(max-width:1100px){.dual{grid-template-columns:1fr}}
 #zoom{position:fixed;inset:0;z-index:50;background:rgba(5,10,18,.92);overflow:auto;padding:16px;cursor:zoom-out}
 #zoom img{display:block;width:max(100%,1500px);height:auto;background:#fff;margin:0 auto}
 #zoom[hidden]{display:none}
@@ -152,9 +163,52 @@ function render(id,keep){
  main.appendChild(el('div','ph','<div><div class="eb">'+p.g+'</div><h2>'+p.n+'</h2><p>'+p.d+'</p></div><div class="qty">Quantidade: '+p.q+'</div>'));
  var f=el('figure','sheet','<img alt="Folha do desenho de '+p.n+'" src="'+IMG[p.img]+'"><figcaption>Folha A3 · '+p.n+'</figcaption>');
  f.querySelector('img').onclick=function(){document.getElementById('zimg').src=IMG[p.img];document.getElementById('zoom').hidden=false};
- var a=el('div');a.appendChild(el('p','lbl','Desenho técnico · <a href="pdf/Desenho_'+p.img+'.pdf" target="_blank" rel="noopener" style="color:var(--accent)">abrir PDF</a>'));a.appendChild(f);main.appendChild(a);
+ var a=el('div');a.appendChild(el('p','lbl','Modelo 3D · arraste para girar, role para aproximar &nbsp;|&nbsp; Desenho técnico · <a href="pdf/Desenho_'+p.img+'.pdf" target="_blank" rel="noopener" style="color:var(--accent)">abrir PDF</a>'));
+ var dual=el('div','dual'),v3=el('figure','v3','<figcaption>Modelo 3D · '+p.n+'</figcaption>');
+ dual.appendChild(v3);dual.appendChild(f);a.appendChild(dual);main.appendChild(a);
+ mount3D(v3,'stl/'+p.img+'.stl');
  var m=el('div');m.appendChild(el('p','lbl','Medidas'));var g=el('div','meds');p.m.forEach(function(x){g.appendChild(el('div',null,'<small>'+x[0]+'</small><strong>'+x[1]+'</strong>'))});m.appendChild(g);main.appendChild(m);
  var v=el('div');v.appendChild(el('p','lbl','Onde fica na montagem'));v.appendChild(viewer(p.id));main.appendChild(v)}
+var T3=null,cur3=null;
+function load3(){if(T3)return T3;
+ T3=Promise.all([import('./lib/three.module.js'),import('./lib/STLLoader.js'),import('./lib/OrbitControls.js')]).then(function(m){return{THREE:m[0],STLLoader:m[1].STLLoader,OrbitControls:m[2].OrbitControls}});return T3}
+function mount3D(box,url){
+ if(cur3){cur3.stop();cur3=null}
+ var msg=el('div','msg','Carregando modelo 3D…');box.appendChild(msg);
+ var dead=false,raf=0,ren=null,ro=null;
+ cur3={stop:function(){dead=true;cancelAnimationFrame(raf);if(ro)ro.disconnect();if(ren){ren.dispose();ren.forceContextLoss&&ren.forceContextLoss()}}};
+ load3().then(function(L){
+  var THREE=L.THREE;
+  try{ren=new THREE.WebGLRenderer({antialias:true,alpha:false})}catch(e){msg.textContent='Seu navegador não conseguiu abrir o visor 3D.';return}
+  ren.setPixelRatio(Math.min(devicePixelRatio||1,2));ren.setClearColor(0x262f3e);
+  var sc=new THREE.Scene(),cam=new THREE.PerspectiveCamera(35,1,1,5000);
+  sc.add(new THREE.HemisphereLight(0xffffff,0x39455a,1.1));
+  var d1=new THREE.DirectionalLight(0xffffff,1.6);d1.position.set(1,2,1.5);sc.add(d1);
+  var d2=new THREE.DirectionalLight(0x9ec8ff,.7);d2.position.set(-2,-1,-1);sc.add(d2);
+  new L.STLLoader().load(url,function(geo){
+   if(dead)return;
+   geo.computeVertexNormals();geo.computeBoundingBox();
+   var c=new THREE.Vector3();geo.boundingBox.getCenter(c);geo.translate(-c.x,-c.y,-c.z);
+   var mat=new THREE.MeshStandardMaterial({color:0xb9c6d8,metalness:.35,roughness:.5,side:THREE.DoubleSide});
+   var mesh=new THREE.Mesh(geo,mat);sc.add(mesh);
+   var ed=new THREE.LineSegments(new THREE.EdgesGeometry(geo,35),new THREE.LineBasicMaterial({color:0x1b2434,transparent:true,opacity:.55}));sc.add(ed);
+   geo.computeBoundingSphere();var r=geo.boundingSphere.radius,dist=r/Math.sin(cam.fov*Math.PI/360)*1.05;
+   var home=new THREE.Vector3(1,.8,1.2).normalize().multiplyScalar(dist);
+   cam.position.copy(home);cam.near=dist/100;cam.far=dist*10;cam.updateProjectionMatrix();
+   var ctl=new L.OrbitControls(cam,ren.domElement);ctl.enableDamping=true;ctl.autoRotate=!matchMedia('(prefers-reduced-motion:reduce)').matches;ctl.autoRotateSpeed=1.2;
+   ctl.addEventListener('start',function(){ctl.autoRotate=false});
+   box.removeChild(msg);box.insertBefore(ren.domElement,box.firstChild);
+   var tb=el('div','tb');
+   var b1=el('button',null,'Reiniciar');b1.onclick=function(){cam.position.copy(home);ctl.target.set(0,0,0);ctl.update()};
+   var b2=el('button',null,'Girar');b2.onclick=function(){ctl.autoRotate=!ctl.autoRotate};
+   var b3=el('button',null,'Arestas');var on=true;b3.onclick=function(){on=!on;ed.visible=on};
+   tb.appendChild(b1);tb.appendChild(b2);tb.appendChild(b3);box.appendChild(tb);
+   function size(){var w=box.clientWidth,h=box.clientHeight;if(!w||!h)return;ren.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix()}
+   size();ro=new ResizeObserver(size);ro.observe(box);
+   (function loop(){if(dead)return;raf=requestAnimationFrame(loop);ctl.update();ren.render(sc,cam)})();
+  },undefined,function(){msg.textContent='Não foi possível carregar o modelo 3D.'});
+ },function(){msg.textContent='Visor 3D indisponível neste navegador.'});
+}
 function go(id){if(location.hash!=='#'+id)location.hash=id;else render(id==='home'?null:id)}
 window.addEventListener('hashchange',function(){var h=location.hash.slice(1);curView=curView;render(byId[h]?h:null)});
 document.getElementById('zoom').onclick=function(){this.hidden=true};
